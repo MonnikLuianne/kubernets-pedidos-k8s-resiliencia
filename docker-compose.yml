@@ -1,0 +1,29 @@
+# Para testar localmente antes do Kubernetes: docker compose up --build
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: lanchonete
+    ports:
+      - "5432:5432"
+
+  estoque:
+    build: ./estoque
+    environment:
+      DATABASE_URL: postgresql://app:app@postgres:5432/lanchonete
+    ports:
+      - "8001:8000"
+    depends_on:
+      - postgres
+
+  pedidos:
+    build: ./pedidos
+    environment:
+      DATABASE_URL: postgresql://app:app@postgres:5432/lanchonete
+      ESTOQUE_URL: http://estoque:8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      - estoque
