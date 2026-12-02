@@ -1,23 +1,24 @@
 """
-Serviço de Estoque
-- Guarda a quantidade de cada produto no PostgreSQL (e não na memória do pod,
-  porque com várias réplicas cada pod teria um estoque diferente)
-- A reserva é feita com um UPDATE atômico, que evita vender o mesmo item duas vezes
-  quando várias réplicas recebem pedidos ao mesmo tempo
+Serviço de Pedidos
+- Recebe pedidos dos clientes
+- Chama o Serviço de Estoque para reservar os itens (comunicação entre nós)
+- Salva o pedido no PostgreSQL
+- Toda resposta informa qual pod atendeu (para mostrar o balanceamento de carga)
 """
 import os
 import socket
 import time
 from contextlib import asynccontextmanager
 
+import httpx
 import psycopg
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://app:app@localhost:5432/lanchonete")
+# No Kubernetes, "estoque" é o nome do Service: o DNS do cluster resolve sozinho (descoberta de serviços)
+ESTOQUE_URL = os.getenv("ESTOQUE_URL", "http://localhost:8001")
 POD = socket.gethostname()
-
-ESTOQUE_INICIAL = {"hamburguer": 100, "batata": 150, "refrigerante": 200, "milkshake": 80}
 
 
 def conectar():
@@ -25,20 +26,19 @@ def conectar():
 
 
 def criar_tabela():
+    # O banco pode ainda não estar pronto quando o pod sobe: tenta algumas vezes
     for tentativa in range(15):
         try:
             with conectar() as conn:
                 conn.execute("""
-                    CREATE TABLE IF NOT EXISTS estoque (
-                        produto TEXT PRIMARY KEY,
-                        quantidade INT NOT NULL CHECK (quantidade >= 0)
+                    CREATE TABLE IF NOT EXISTS pedidos (
+                        id SERIAL PRIMARY KEY,
+                        produto TEXT NOT NULL,
+                        quantidade INT NOT NULL,
+                        atendido_por TEXT NOT NULL,
+                        criado_em TIMESTAMP DEFAULT NOW()
                     )
                 """)
-                for produto, qtd in ESTOQUE_INICIAL.items():
-                    conn.execute(
-                        "INSERT INTO estoque (produto, quantidade) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                        (produto, qtd),
-                    )
             return
         except psycopg.Error as erro:
             print(f"[{POD}] Banco indisponível (tentativa {tentativa + 1}): {erro}")
@@ -52,21 +52,47 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="Serviço de Estoque", lifespan=lifespan)
+app = FastAPI(title="Serviço de Pedidos", lifespan=lifespan)
 
 
-class Reserva(BaseModel):
+class NovoPedido(BaseModel):
     produto: str
     quantidade: int = Field(gt=0)
 
 
+def reservar_estoque(produto: str, quantidade: int) -> dict:
+    """Chama o Serviço de Estoque com timeout, retentativas (backoff exponencial) e prazo total."""
+    ultimo_erro = None
+    inicio = time.monotonic()
+    for tentativa in range(3):
+        if time.monotonic() - inicio > 5:
+            break  # prazo total estourado: desiste em vez de deixar o cliente esperando
+        try:
+            resposta = httpx.post(
+                f"{ESTOQUE_URL}/estoque/reservar",
+                json={"produto": produto, "quantidade": quantidade},
+                timeout=2.0,
+            )
+            if resposta.status_code in (404, 409):
+                # Erro de negócio (produto inexistente ou sem estoque): não adianta tentar de novo
+                raise HTTPException(resposta.status_code, resposta.json()["detail"])
+            resposta.raise_for_status()
+            return resposta.json()
+        except (httpx.TransportError, httpx.HTTPStatusError) as erro:
+            ultimo_erro = erro
+            time.sleep(0.2 * 2 ** tentativa)  # 0,2s, 0,4s, 0,8s
+    raise HTTPException(503, f"Serviço de estoque indisponível: {ultimo_erro}")
+
+
 @app.get("/health")
 def health():
+    """Liveness: o processo está vivo? (não depende do banco)"""
     return {"status": "ok", "pod": POD}
 
 
 @app.get("/ready")
 def ready():
+    """Readiness: o pod consegue atender? (verifica o banco)"""
     try:
         with conectar() as conn:
             conn.execute("SELECT 1")
@@ -75,26 +101,44 @@ def ready():
         raise HTTPException(503, "Banco indisponível")
 
 
-@app.get("/estoque")
-def listar_estoque():
+@app.post("/pedidos", status_code=201)
+def criar_pedido(pedido: NovoPedido):
+    reserva = reservar_estoque(pedido.produto, pedido.quantidade)
     with conectar() as conn:
-        linhas = conn.execute("SELECT produto, quantidade FROM estoque ORDER BY produto").fetchall()
-    return {"pod": POD, "estoque": {p: q for p, q in linhas}}
+        id_pedido = conn.execute(
+            "INSERT INTO pedidos (produto, quantidade, atendido_por) VALUES (%s, %s, %s) RETURNING id",
+            (pedido.produto, pedido.quantidade, POD),
+        ).fetchone()[0]
+    return {
+        "id": id_pedido,
+        "produto": pedido.produto,
+        "quantidade": pedido.quantidade,
+        "estoque_restante": reserva["restante"],
+        "pedido_atendido_por": POD,
+        "estoque_atendido_por": reserva["pod"],
+    }
 
 
-@app.post("/estoque/reservar")
-def reservar(reserva: Reserva):
+@app.get("/pedidos")
+def listar_pedidos():
     with conectar() as conn:
-        # Só desconta se houver quantidade suficiente: verificação e baixa numa única operação atômica
-        linha = conn.execute(
-            """UPDATE estoque SET quantidade = quantidade - %s
-               WHERE produto = %s AND quantidade >= %s
-               RETURNING quantidade""",
-            (reserva.quantidade, reserva.produto, reserva.quantidade),
-        ).fetchone()
-        if linha is None:
-            existe = conn.execute("SELECT 1 FROM estoque WHERE produto = %s", (reserva.produto,)).fetchone()
-            if existe is None:
-                raise HTTPException(404, f"Produto '{reserva.produto}' não existe")
-            raise HTTPException(409, f"Estoque insuficiente de '{reserva.produto}'")
-    return {"produto": reserva.produto, "restante": linha[0], "pod": POD}
+        linhas = conn.execute(
+            "SELECT id, produto, quantidade, atendido_por, criado_em FROM pedidos ORDER BY id DESC LIMIT 20"
+        ).fetchall()
+    return {
+        "pod": POD,
+        "pedidos": [
+            {"id": l[0], "produto": l[1], "quantidade": l[2], "atendido_por": l[3], "criado_em": str(l[4])}
+            for l in linhas
+        ],
+    }
+
+
+@app.get("/carga")
+def carga(ms: int = 200):
+    """Gasta CPU por 'ms' milissegundos. Usado no teste de carga para disparar o HPA."""
+    fim = time.perf_counter() + min(ms, 2000) / 1000
+    x = 0
+    while time.perf_counter() < fim:
+        x += 1
+    return {"pod": POD, "iteracoes": x}
