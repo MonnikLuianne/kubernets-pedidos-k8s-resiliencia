@@ -28,7 +28,7 @@ def main():
     args = parser.parse_args()
 
     pods_pedidos, pods_estoque, erros = Counter(), Counter(), 0
-        for _ in range(args.n):
+    for _ in range(args.n):
         try:
             r = enviar_pedido(args.url)
             pods_pedidos[r["pedido_atendido_por"]] += 1
@@ -44,8 +44,6 @@ def main():
         except TimeoutError:
             erros += 1
             print("Sem resposta do servidor (timeout)")
-
-    print("\n=== Distribuição entre os pods ===")
 
     print("\n=== Distribuição entre os pods ===")
     print("Serviço de Pedidos:")
