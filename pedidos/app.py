@@ -61,9 +61,12 @@ class NovoPedido(BaseModel):
 
 
 def reservar_estoque(produto: str, quantidade: int) -> dict:
-    """Chama o Serviço de Estoque com timeout e retentativas (backoff exponencial)."""
+    """Chama o Serviço de Estoque com timeout, retentativas (backoff exponencial) e prazo total."""
     ultimo_erro = None
+    inicio = time.monotonic()
     for tentativa in range(3):
+        if time.monotonic() - inicio > 5:
+            break  # prazo total estourado: desiste em vez de deixar o cliente esperando
         try:
             resposta = httpx.post(
                 f"{ESTOQUE_URL}/estoque/reservar",
