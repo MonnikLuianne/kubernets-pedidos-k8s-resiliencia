@@ -17,7 +17,7 @@ PRODUTOS = ["hamburguer", "batata", "refrigerante", "milkshake"]
 def enviar_pedido(url: str) -> dict:
     corpo = json.dumps({"produto": random.choice(PRODUTOS), "quantidade": random.randint(1, 3)}).encode()
     req = urllib.request.Request(f"{url}/pedidos", data=corpo, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read())
 
 
