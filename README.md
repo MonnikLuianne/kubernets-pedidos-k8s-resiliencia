@@ -2,7 +2,7 @@
 
 Trabalho final de Sistemas Distribuídos (UFPI). Foco em resiliência: balanceamento de carga, self-healing e autoescalonamento (HPA).
 
-**Integrantes:** Monnik Barbosa, [nome], [nome]
+**Integrantes:** Monnik Barbosa, [nome], Franciélio Castro
 
 ## Arquitetura
 
