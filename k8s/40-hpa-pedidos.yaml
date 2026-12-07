@@ -1,0 +1,30 @@
+# Autoescalonamento horizontal do Pedidos.
+# Regra: manter a CPU média dos pods em 50% do requests (100m). Se passar, cria pods; se cair, remove.
+# Precisa do metrics-server no cluster (minikube addons enable metrics-server).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: pedidos
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: pedidos
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50
+  behavior:
+    # O padrão do Kubernetes espera 5 min antes de reduzir. Para a demonstração caber no vídeo,
+    # usamos 60 s. Em produção, uma janela maior evita ficar criando e removendo pods (flapping).
+    scaleDown:
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 15

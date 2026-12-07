@@ -1,0 +1,73 @@
+# Serviço de Estoque: sem estado (o estoque fica no PostgreSQL), então pode ter várias réplicas.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: estoque
+  labels:
+    app: estoque
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: estoque
+  template:
+    metadata:
+      labels:
+        app: estoque
+    spec:
+      containers:
+        - name: estoque
+          image: estoque:1.0
+          # Imagem construída localmente: não tenta baixar de um registro
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credenciais
+                  key: DATABASE_URL
+          # startupProbe: dá até 60 s para o pod subir (ele espera o banco antes de abrir a porta).
+          # Enquanto ela não passa, a liveness não roda e o pod não é morto à toa.
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          # Liveness: o processo está vivo? Se falhar 3 vezes, o kubelet reinicia o contêiner.
+          # Não consulta o banco: se o banco cair, reiniciar o Estoque não resolveria nada.
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Readiness: consegue atender (acessa o banco)? Se não, sai do Service, mas não é reiniciado.
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+---
+# Endereço fixo do Estoque dentro do cluster: http://estoque:8000
+# O Service distribui as requisições entre os pods prontos (balanceamento de carga).
+apiVersion: v1
+kind: Service
+metadata:
+  name: estoque
+  labels:
+    app: estoque
+spec:
+  selector:
+    app: estoque
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

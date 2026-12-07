@@ -1,0 +1,38 @@
+# Gerador de carga para o teste do HPA. NÃO faz parte do sistema: aplique só na demonstração.
+#   kubectl apply -f k8s/teste-carga/gerador-carga.yaml     (liga)
+#   kubectl scale deploy/gerador-carga --replicas=2         (mais carga)
+#   kubectl delete -f k8s/teste-carga/gerador-carga.yaml    (desliga)
+# Roda dentro do cluster e chama o Service "pedidos", então a carga passa pelo balanceamento
+# e se espalha também pelos pods novos que o HPA criar.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gerador-carga
+  labels:
+    app: gerador-carga
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gerador-carga
+  template:
+    metadata:
+      labels:
+        app: gerador-carga
+    spec:
+      containers:
+        - name: carga
+          image: busybox:1.36
+          # 4 laços em paralelo, cada um pedindo 200 ms de CPU por requisição em /carga
+          command:
+            - sh
+            - -c
+            - |
+              for i in 1 2 3 4; do
+                (while true; do wget -q -O /dev/null "http://pedidos:8000/carga?ms=200"; done) &
+              done
+              wait
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi

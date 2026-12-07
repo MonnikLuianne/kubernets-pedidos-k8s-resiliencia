@@ -1,0 +1,22 @@
+# Configuração compartilhada pelos serviços.
+# Secret: credenciais do banco (em produção viriam de um cofre, aqui ficam em texto por ser trabalho acadêmico).
+# ConfigMap: endereços que não são segredo.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-credenciais
+type: Opaque
+stringData:
+  POSTGRES_USER: app
+  POSTGRES_PASSWORD: app
+  POSTGRES_DB: lanchonete
+  # "postgres" é o nome do Service do banco: o DNS do cluster resolve sozinho
+  DATABASE_URL: postgresql://app:app@postgres:5432/lanchonete
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+data:
+  # Descoberta de serviços pelo nome: o Pedidos acha o Estoque pelo Service "estoque"
+  ESTOQUE_URL: http://estoque:8000
