@@ -26,7 +26,8 @@ pedidos/    Serviço de Pedidos (FastAPI)
 estoque/    Serviço de Estoque (FastAPI)
 cliente/    Cliente que envia pedidos e mostra a distribuição entre pods
 k8s/        Manifests do Kubernetes (Deployments, Services, HPA)
-docs/       Decisões e desafios do grupo
+scripts/    Subir o cluster, painel, observador e utilitários da demonstração
+docs/       Decisões, desafios e passo a passo do Kubernetes
 ```
 
 ## Rodar localmente
@@ -37,6 +38,17 @@ python cliente/cliente.py --n 20
 ```
 
 Documentação interativa: http://localhost:8000/docs e http://localhost:8001/docs
+
+## Rodar no Kubernetes (minikube)
+
+```bash
+./scripts/subir.sh                      # cluster + metrics-server + imagens + manifests
+minikube service pedidos --url          # deixe aberto; use a URL impressa abaixo
+python3 cliente/cliente.py --url URL --n 20
+```
+
+Demonstrações de balanceamento, self-healing e HPA, passo a passo: [docs/passo-a-passo-k8s.md](docs/passo-a-passo-k8s.md)
+Guia de estudo (o que cada comando faz e onde olhar no código) e roteiro da demonstração: [docs/guia-estudo-demo.md](docs/guia-estudo-demo.md)
 
 ## Notas para o Kubernetes (Pessoa 3)
 
